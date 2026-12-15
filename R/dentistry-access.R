@@ -8,9 +8,7 @@ library(wmSpatial)
 source("R/functions.R")
 library(geosphere)
 library(bcctheme)
-
-ref_long <- -1.90295
-ref_lat <- 52.48018
+library(ggplot2)
 
 data <- read.csv("data/09_December_2026_CQC_directory.csv", skip = 4) %>%
   janitor::clean_names() %>%
@@ -24,6 +22,10 @@ data <- read.csv("data/09_December_2026_CQC_directory.csv", skip = 4) %>%
     LONG = longitude,
     LAT = latitude
   ) 
+
+################################################################################
+#                                  Map                                         #
+################################################################################
 
 postcode_shape <- sf::st_as_sf(get_points_shape(data))
 
@@ -83,3 +85,63 @@ tm_shape(lsoa_access) +
   # ) 
 
 tmap_save(filename = "output/dentist-basic-access.png")
+
+################################################################################
+#                                  IMD                                         #
+################################################################################
+
+imd_access <- lsoa_access %>%
+  left_join(
+    readxl::read_excel(
+      "data/File_1_IoD2025 Index of Multiple Deprivation.xlsx",
+      sheet = "IMD25"
+    ) %>%
+      janitor::clean_names() %>%
+      rename(
+        LSOA21 = lsoa_code_2021,
+        imd_decile = index_of_multiple_deprivation_imd_decile_where_1_is_most_deprived_10_percent_of_lso_as
+      ) %>%
+      select(
+        LSOA21, imd_decile
+      ),
+    by = join_by(LSOA21)
+  ) %>%
+  mutate(
+    imd_quintile = floor((imd_decile+1)/2)
+    ) %>%
+  group_by(imd_quintile) %>%
+  summarise(
+    population = sum(lsoa_pop),
+    pop_inside = sum(pop_inside)
+  ) %>%
+  mutate(
+    access_prop = pop_inside / population
+  )
+
+imd_plot <- ggplot(imd_access, aes(x = imd_quintile, y = access_prop)) +
+  geom_col(
+    fill = bcc_cols("purple")
+  ) +
+  theme_bcc() +
+  scale_y_continuous(
+    expand = c(0,0), 
+    labels = scales::percent, 
+    limits = c(0,1)
+    ) +
+  labs(
+    title = "Birmingham Population within 1km of a Dentisty Surgery",
+    y = "Percentage of Population",
+    x = "Index of Multiple Deprivation (2025)",
+    caption = "Source: CQC Directory - December 2026 "
+  ) +
+  theme(
+    plot.title = element_text(size = 16)
+  ) +
+  scale_x_continuous(
+    breaks = 1:5,
+    labels = c("1\n(Most deprived)", "2", "3", "4", "5\n(Least deprived)")
+  ) 
+imd_plot
+
+ggsave("output/dentist-imd-access.png", plot = imd_plot,
+       width = 9, height = 6)
